@@ -1,0 +1,18 @@
+# Cấu hình chứa token / bí mật — không bao giờ đẩy lên GitHub
+config.json
+.env
+*.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# File tạm / backup
+*.tmp
+*.bak
+*.log

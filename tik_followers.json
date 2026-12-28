@@ -1,0 +1,56 @@
+{
+  "geghdvehjwvc": {
+    "before": 379,
+    "before_at": 1798295458.1337712,
+    "after": 521,
+    "after_at": 1798302045.6982248,
+    "current": 521,
+    "current_at": 1798302045.6982248,
+    "updated_at": 1798302045.6982248,
+    "last_send_at": 1798302076.6982095,
+    "pending": {
+      "tikfames:1:geghdvehjwvc": 1798302973.409
+    }
+  },
+  "khnhnngc225": {
+    "before": 302,
+    "before_at": 1798295557.088246,
+    "after": 540,
+    "after_at": 1798302109.4104915,
+    "current": 540,
+    "current_at": 1798302109.4104915,
+    "updated_at": 1798302109.4104915,
+    "last_send_at": 1798302133.7339878,
+    "pending": {
+      "tikfollowers:1:khnhnngc225": 1798303003.649,
+      "tikfames:1:khnhnngc225": 1798303027.318
+    }
+  },
+  "ducdz552": {
+    "before": 2099,
+    "before_at": 1798295755.3941863,
+    "after": 2208,
+    "after_at": 1798302336.64328,
+    "current": 2208,
+    "current_at": 1798302336.64328,
+    "updated_at": 1798302336.64328,
+    "last_send_at": 1798302358.4015744,
+    "pending": {
+      "tikfollowers:1:ducdz552": 1798303256.946
+    }
+  },
+  "tapchstiktok14": {
+    "before": 824,
+    "before_at": 1798295904.686735,
+    "after": 1042,
+    "after_at": 1798302560.2121053,
+    "current": 1042,
+    "current_at": 1798302560.2121053,
+    "updated_at": 1798302560.2121053,
+    "last_send_at": 1798302580.9145682,
+    "pending": {
+      "tikfollowers:1:tapchstiktok14": 1798303369.666,
+      "tikfames:1:tapchstiktok14": 1798303479.442
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "telegram_bot_token": "DAN_TOKEN_BOT_CUA_BAN_VAO_DAY",
+  "admin_ids": [123456789],
+  "provider": "all",
+  "amount": 0,
+  "cooldown": 900,
+  "solver": "auto",
+  "solver_key": "",
+  "solver_base": "",
+  "solver_pool": 2,
+  "chromium_bin": "",
+  "xvfb_bin": "",
+  "chrome_cdp": "",
+  "orders_file": "orders.json",
+  "accounts_file": "accounts.json",
+  "donate_qr": "donate_qr.jpg",
+  "poll_timeout": 25,
+  "chromium_hidden": true,
+  "worker_threads": 4,
+  "daily_order_limit": 10,
+  "referral_bonus_orders": 5,
+  "referral_bonus_mode": "persistent"
+}
