@@ -36,7 +36,7 @@ TELEGRAM_API_BASE = "https://api.telegram.org"
 DONATE_CAPTION = "bạn có thể donate cho tôi ly cà phê với qr trên,đây là nguồn tài nguyên dồi dào để tôi chạy bot cho ae"
 MAX_MESSAGE_CHARS = 3800
 DEFAULT_POLL_TIMEOUT = 25
-BOT_BUILD = "quota10-cuttreo-v7"
+BOT_BUILD = "direct-process-v8"
 
 DEFAULT_CONFIG: dict = {
     "telegram_bot_token": "",

@@ -1701,7 +1701,7 @@ class ProviderClient:
         base: str,
         pool: int = 4,
         timeout: float = 30.0,
-        solver: TurnstileSolver | ChromeCdpSolver | None = None,
+        solver: TurnstileSolver | ChromeCdpSolver | ChromeSolverPool | None = None,
         ip_watcher: IpWatcher | None = None,
     ):
         self.provider = provider
@@ -1711,7 +1711,7 @@ class ProviderClient:
         self.solver = solver
         self.ip_watcher = ip_watcher
         self._state = threading.RLock()
-        self._human_lock = threading.Lock()
+        self._binding_lock = threading.Lock()
         self._session = None
         self._retired: list = []
         self._binding_gen = -1
@@ -1722,6 +1722,7 @@ class ProviderClient:
         self.human_until = 0.0
         self.human_required = False
         self.human_solved = 0
+        self._human_inflight: set[str] = set()
         self.reset_count = 0
         self.sitekey = TURNSTILE_SITEKEY_FALLBACK.get(provider, "")
         self.lock = threading.RLock()
@@ -1746,6 +1747,7 @@ class ProviderClient:
     def _drop_human_locked(self) -> None:
         self.human_token = ""
         self.human_until = 0.0
+        self._human_inflight.clear()
 
     def _reset_binding_locked(self) -> None:
         old = self._session
@@ -1774,6 +1776,10 @@ class ProviderClient:
                 self._reset_binding_locked()
             elif ip:
                 self._ip = ip
+
+    def _sync_binding_safe(self, force_ip: bool = False) -> None:
+        with self._binding_lock:
+            self._sync_binding(force_ip=force_ip)
 
     def close(self) -> None:
         with self._state:
@@ -1882,13 +1888,15 @@ class ProviderClient:
                 self.token_deadline = 0.0
 
 
-    def _human_token_locked(self, page: str = "/") -> str | None:
+    def _acquire_human_token(self, page: str = "/") -> str | None:
         now = time.time()
         with self._state:
-            if self.human_token and now < self.human_until:
+            if self.human_token and now >= self.human_until:
+                self.human_token = ""
+                self.human_until = 0.0
+            if self.human_token and self.human_token not in self._human_inflight:
+                self._human_inflight.add(self.human_token)
                 return self.human_token
-            self.human_token = ""
-            self.human_until = 0.0
             sitekey = self.sitekey or TURNSTILE_SITEKEY_FALLBACK.get(self.provider, "")
             required = self.human_required
         if not required or not sitekey:
@@ -1905,13 +1913,22 @@ class ProviderClient:
             self.human_token = token
             self.human_until = time.time() + TURNSTILE_TOKEN_TTL
             self.human_solved += 1
+            self._human_inflight.add(token)
         return token
 
-    def _settle_clearance_locked(self, headers, human: str | None, code: str) -> None:
+    def _release_human_lease(self, human: str | None) -> None:
+        if not human:
+            return
+        with self._state:
+            self._human_inflight.discard(human)
+
+    def _settle_clearance(self, headers, human: str | None, code: str) -> None:
         """Cập nhật sitekey và trạng thái tái sử dụng của human token theo phản hồi."""
         sitekey = str(headers.get("x-human-check") or "").strip()
         again = headers.get("x-human-again") is not None
         with self._state:
+            if human:
+                self._human_inflight.discard(human)
             if sitekey:
                 self.sitekey = sitekey
                 self.human_required = True
@@ -1944,38 +1961,38 @@ class ProviderClient:
                 raise RuntimeError("Đã dừng")
             error: ApiError | None = None
             network_error: Exception | None = None
-            token = ""
-            with self._human_lock:
-                self._sync_binding(force_ip=force_ip)
-                force_ip = False
-                token = self.token()
-                human = self._human_token_locked(page)
-                headers = self._api_headers(path, payload, token, human)
-                if extra_headers:
-                    headers.update(extra_headers)
+            human: str | None = None
+            self._sync_binding_safe(force_ip=force_ip)
+            force_ip = False
+            token = self.token()
+            human = self._acquire_human_token(page)
+            headers = self._api_headers(path, payload, token, human)
+            if extra_headers:
+                headers.update(extra_headers)
+            try:
+                sess = self.session()
+                response = sess.post(
+                    self.base + path,
+                    json=payload,
+                    headers=headers,
+                    timeout=self.timeout,
+                )
+                self._inc_requests()
+            except _REQUEST_EXCEPTION as exc:
+                network_error = exc
+                self._release_human_lease(human)
+            else:
                 try:
-                    sess = self.session()
-                    response = sess.post(
-                        self.base + path,
-                        json=payload,
-                        headers=headers,
-                        timeout=self.timeout,
-                    )
-                    self._inc_requests()
-                except _REQUEST_EXCEPTION as exc:
-                    network_error = exc
-                else:
-                    try:
-                        body = response.json() if response.text else {}
-                    except ValueError:
-                        body = {}
-                    if not isinstance(body, dict):
-                        body = {}
-                    if response.ok:
-                        self._settle_clearance_locked(response.headers, human, "")
-                        return body
-                    error = ApiError(response.status_code, body, response.text)
-                    self._settle_clearance_locked(response.headers, human, error.code)
+                    body = response.json() if response.text else {}
+                except ValueError:
+                    body = {}
+                if not isinstance(body, dict):
+                    body = {}
+                if response.ok:
+                    self._settle_clearance(response.headers, human, "")
+                    return body
+                error = ApiError(response.status_code, body, response.text)
+                self._settle_clearance(response.headers, human, error.code)
 
             if network_error is not None:
                 net_tries += 1
@@ -2012,25 +2029,51 @@ class ProviderClient:
             time.sleep(delay)
             force_ip = True
 
-    def lookup(self, raw: str, service: str) -> dict:
+    def _search_info(self, service: str, info: dict | None = None, raw: str = "") -> dict:
         slug, _, mode, _, _ = SERVICES[service]
+        data = info if isinstance(info, dict) else {}
         if mode == "account":
-            value = clean_name(raw, session=self.session())
+            value = clean_name(str(data.get("username") or raw or ""), session=self.session())
             if not value:
                 raise ApiError(400, {"code": "invalid_username", "message": "Username không hợp lệ"})
             return self.post(
                 "/api/search",
                 {"input": value, "type": "getUserDetails", "tool": slug},
             )
-        value = raw.strip()
-        if not value.startswith("http") and video_id(value):
-            value = f"https://www.tiktok.com/@x/video/{video_id(value)}"
+        vid = str(data.get("aweme_id") or "").strip() or (video_id(raw) or "")
+        username = clean_name(str(data.get("username") or ""), session=self.session())
+        if vid:
+            value = (
+                f"https://www.tiktok.com/@{username}/video/{vid}"
+                if username
+                else f"https://www.tiktok.com/@x/video/{vid}"
+            )
+        else:
+            value = str(raw or "").strip()
         return self.post(
             "/api/search",
             {"input": value, "type": "videoDetails", "tool": slug},
         )
 
-    def send(self, service: str, info: dict, amount: int | None = None) -> dict:
+    def lookup(self, raw: str, service: str) -> dict:
+        slug, _, mode, _, _ = SERVICES[service]
+        if mode == "account":
+            value = clean_name(raw, session=self.session())
+            if not value:
+                raise ApiError(400, {"code": "invalid_username", "message": "Username không hợp lệ"})
+            return {"username": value}
+        resolved = resolve_short_url(str(raw or "").strip(), session=self.session())
+        vid = video_id(resolved)
+        if not vid:
+            return self._search_info(service, raw=raw)
+        info: dict = {"aweme_id": vid}
+        match = re.search(r"/(?:@|%40)([A-Za-z0-9._]+)", urlparse(resolved).path)
+        if match:
+            info["username"] = match.group(1)
+        return info
+
+    @staticmethod
+    def _process_payload(service: str, info: dict, amount: int | None = None) -> dict:
         key = SERVICES[service][4]
         payload = {"type": SERVICES[service][3]}
         if key == "username":
@@ -2044,9 +2087,65 @@ class ProviderClient:
                 payload["username"] = str(username)
         if amount:
             payload["amount"] = amount
-        ticket = info.get("a74nk")
-        headers = {"x-a74nk": str(ticket)} if ticket else None
-        return self.post("/api/process", payload, extra_headers=headers)
+        return payload
+
+    @staticmethod
+    def _ticket_error(error: ApiError) -> bool:
+        if error.status != 400:
+            return False
+        if error.code in ("bad_ticket", "ticket_expired", "missing_ticket"):
+            return True
+        low = f"{error.code or ''} {error.message or ''}".lower()
+        return "ticket" in low or "a74nk" in low
+
+    @staticmethod
+    def _direct_fallback_needed(error: ApiError) -> bool:
+        if error.status != 400:
+            return False
+        if error.code == "invalid_parameter":
+            return True
+        return ProviderClient._ticket_error(error)
+
+    def _search_ticket(self, service: str, info: dict) -> str:
+        found = self._search_info(service, info=info)
+        ticket = ""
+        if isinstance(found, dict):
+            for field in ("username", "user_id", "aweme_id", "author"):
+                if found.get(field):
+                    info[field] = found[field]
+            ticket = str(found.get("a74nk") or "").strip()
+        if ticket:
+            info["a74nk"] = ticket
+        else:
+            info.pop("a74nk", None)
+        return ticket
+
+    def send(self, service: str, info: dict, amount: int | None = None) -> dict:
+        ticket = str(info.get("a74nk") or "").strip()
+        if not ticket:
+            try:
+                return self.post("/api/process", self._process_payload(service, info, amount))
+            except ApiError as exc:
+                if not self._direct_fallback_needed(exc):
+                    raise
+            ticket = self._search_ticket(service, info)
+        headers = {"x-a74nk": ticket} if ticket else None
+        try:
+            return self.post(
+                "/api/process",
+                self._process_payload(service, info, amount),
+                extra_headers=headers,
+            )
+        except ApiError as exc:
+            if not self._direct_fallback_needed(exc):
+                raise
+            ticket = self._search_ticket(service, info)
+            headers = {"x-a74nk": ticket} if ticket else None
+            return self.post(
+                "/api/process",
+                self._process_payload(service, info, amount),
+                extra_headers=headers,
+            )
 
 
 
@@ -3067,6 +3166,7 @@ def main() -> None:
     parser.add_argument("--solver", default="auto", help="auto / chromium / chrome / capsolver / 2captcha / none")
     parser.add_argument("--solver-key", default="", help="API key của solver (hoặc env CAPSOLVER_API_KEY / TWOCAPTCHA_API_KEY)")
     parser.add_argument("--solver-base", default="", help="ghi đè endpoint solver (tùy chọn)")
+    parser.add_argument("--solver-pool", type=int, default=0, help="số tiến trình Chrome giải Turnstile song song khi dùng --solver chromium (mặc định theo --workers, 1-4)")
     parser.add_argument("--chrome-cdp", default="", help="URL CDP của Chrome/Chromium đã bật sẵn (mặc định env CHROME_CDP_URL hoặc http://127.0.0.1:9222)")
     parser.add_argument("--chrome-launch", action="store_true", help="Mở Chrome Android thật qua adb (bắt buộc kèm --chrome-headed; cửa sổ sẽ chiếm màn hình)")
     parser.add_argument("--chrome-headed", action="store_true", help="Xác nhận cho phép mở Chrome Android hiện trên màn hình khi dùng --chrome-launch")
@@ -3151,7 +3251,11 @@ def main() -> None:
     except ValueError as error:
         console.print(f"[bold #ff4d6d]✖ {error}[/]")
         return
-    solver: TurnstileSolver | ChromeCdpSolver | None = None
+    solver: TurnstileSolver | ChromeCdpSolver | ChromeSolverPool | None = None
+    if args.solver_pool and not 1 <= args.solver_pool <= 4:
+        console.print("[bold #ff4d6d]✖ --solver-pool phải nằm trong khoảng 1–4.[/]")
+        return
+    solver_pool_size = args.solver_pool or min(4, max(1, int(args.workers or 1)))
     if solver_provider == "chrome":
         if args.chrome_launch and not args.chrome_headed:
             console.print(
@@ -3171,13 +3275,22 @@ def main() -> None:
             return
     elif solver_provider == "chromium":
         try:
-            solver = ChromeCdpSolver(
-                launch_local=True,
-                chromium_bin=args.chromium_bin or None,
-                xvfb_bin=args.xvfb_bin or None,
-                hidden_offscreen=not bool(getattr(args, "chromium_visible", False)),
-            )
-        except ClearanceError as error:
+            if solver_pool_size > 1:
+                solver = ChromeSolverPool(
+                    size=solver_pool_size,
+                    launch_local=True,
+                    chromium_bin=args.chromium_bin or None,
+                    xvfb_bin=args.xvfb_bin or None,
+                    hidden_offscreen=not bool(getattr(args, "chromium_visible", False)),
+                )
+            else:
+                solver = ChromeCdpSolver(
+                    launch_local=True,
+                    chromium_bin=args.chromium_bin or None,
+                    xvfb_bin=args.xvfb_bin or None,
+                    hidden_offscreen=not bool(getattr(args, "chromium_visible", False)),
+                )
+        except (ClearanceError, SolverFatal) as error:
             console.print(f"[bold #ff4d6d]✖ {error}[/]")
             return
     elif solver_provider:
