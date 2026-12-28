@@ -46,6 +46,10 @@ except ImportError:
     )
     raise SystemExit(1)
 
+_REQUEST_EXCEPTION = getattr(cffi_requests, "RequestException", None)
+if _REQUEST_EXCEPTION is None:
+    _REQUEST_EXCEPTION = cffi_requests.exceptions.RequestException
+
 try:
     from rich import box
     from rich.align import Align
@@ -141,7 +145,7 @@ SOLVER_FATAL_CODES = {
 }
 
 CHROME_CDP_URL = "http://127.0.0.1:9222"
-CHROME_SOLVE_TIMEOUT = 45.0
+CHROME_SOLVE_TIMEOUT = 60.0
 CHROME_LAUNCH_URL = "https://tikfollowers.com/free-tiktok-followers"
 CHROMIUM_BIN_CANDIDATES = (
     "chromium-browser", "chromium", "google-chrome", "google-chrome-stable", "chrome",
@@ -235,7 +239,7 @@ def resolve_short_url(value: str, session=None) -> str:
     try:
         resp = getter(text, headers=HEADERS, allow_redirects=True, timeout=15)
         return resp.url or text
-    except cffi_requests.RequestException:
+    except _REQUEST_EXCEPTION:
         return text
 
 
@@ -307,7 +311,7 @@ class TurnstileSolver:
     def _post(self, path: str, payload: dict) -> dict:
         try:
             resp = self._http.post(self.base + path, json=payload, timeout=self.timeout)
-        except cffi_requests.RequestException as exc:
+        except _REQUEST_EXCEPTION as exc:
             raise ClearanceError(f"Không gọi được solver {self.provider}: {exc}") from exc
         try:
             data = resp.json()
@@ -1231,7 +1235,7 @@ class ChromeCdpSolver:
           s.addEventListener('load', () => done(resolve), {once: true});
           s.addEventListener('error', () => done(reject, new Error('Turnstile script load failed')), {once: true});
         }
-        setTimeout(() => done(reject, new Error('Turnstile script timeout')), 12000);
+        setTimeout(() => done(reject, new Error('Turnstile script timeout')), 20000);
       });
     }
     if (!window.turnstile) return {error: 'turnstile unavailable'};
@@ -1321,7 +1325,8 @@ class ChromeCdpSolver:
                     self.cdp_url = f"http://127.0.0.1:{_free_local_port()}"
                 self._start_engine()
             last_error: ClearanceError | None = None
-            for attempt in range(3):
+            attempts = 1 if self._windows_headless else 3
+            for attempt in range(attempts):
                 if STOP.is_set():
                     raise ClearanceError("Đã dừng khi đang chờ Chrome giải Turnstile")
                 try:
@@ -1332,7 +1337,7 @@ class ChromeCdpSolver:
                     self._drop_tab(origin, close_target=True)
                     if STOP.is_set() or isinstance(exc, SolverFatal):
                         raise
-                    if attempt < 2:
+                    if attempt < attempts - 1:
                         time.sleep(0.8 + attempt * 0.7)
             assert last_error is not None
             raise last_error
@@ -1554,7 +1559,7 @@ class IpWatcher:
                 return ""
             try:
                 resp = self._http.get(url, timeout=self.timeout)
-            except cffi_requests.RequestException as exc:
+            except _REQUEST_EXCEPTION as exc:
                 self._last_error = str(exc)
                 continue
             if not resp.ok:
@@ -1863,7 +1868,7 @@ class ProviderClient:
                         last_err = "phản hồi /api/token thiếu token"
                     else:
                         last_err = f"HTTP {response.status_code}"
-                except (cffi_requests.RequestException, KeyError, ValueError) as exc:
+                except (_REQUEST_EXCEPTION, KeyError, ValueError) as exc:
                     last_err = str(exc)
                 if attempt == 3:
                     raise RuntimeError(f"Không lấy được token từ {self.base}: {last_err}")
@@ -1957,7 +1962,7 @@ class ProviderClient:
                         timeout=self.timeout,
                     )
                     self._inc_requests()
-                except cffi_requests.RequestException as exc:
+                except _REQUEST_EXCEPTION as exc:
                     network_error = exc
                 else:
                     try:
