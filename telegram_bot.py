@@ -194,7 +194,6 @@ def load_config(base_dir: str = BASE_DIR, env: dict | None = None, config_path: 
     bonus_mode = str(config.get("referral_bonus_mode") or "persistent").strip().lower()
     if bonus_mode not in ("persistent", "daily", "once"):
         raise ConfigError("referral_bonus_mode phải là 'persistent' (daily/once cũ vẫn được chấp nhận)")
-    # Bonus ref luôn là quota thưởng cộng dồn vĩnh viễn, không reset theo ngày.
     config["referral_bonus_mode"] = "persistent"
 
     for key in ("solver", "solver_key", "solver_base", "chromium_bin", "xvfb_bin", "chrome_cdp"):
@@ -221,7 +220,6 @@ def load_config(base_dir: str = BASE_DIR, env: dict | None = None, config_path: 
     return config
 
 
-# ================= TELEGRAM HTTP CLIENT (stdlib) =================
 
 
 class TelegramError(RuntimeError):
@@ -370,7 +368,6 @@ class TelegramClient:
         return self.call("sendPhoto", params, files={"photo": photo_path})
 
 
-# ================= FORMATTING =================
 
 
 STATUS_LABELS = {
@@ -551,7 +548,6 @@ def _item_timer_lines(
         order_wait = float(order_wait_until or 0.0)
     except (TypeError, ValueError):
         order_wait = 0.0
-    # Mốc sớm nhất trong các API còn bật: đơn chạy được khi 1 API sẵn sàng.
     provider_ready = min(
         (float(t["ready_at"]) for t in timers if not t.get("disabled")),
         default=0.0,
@@ -562,7 +558,6 @@ def _item_timer_lines(
         )
     api_parts = _timer_provider_parts(timers)
     if show_account:
-        # Acc = API nhanh nhất hết cooldown — trùng với dòng chờ/ETA ở admin nên admin tắt dòng này.
         acc_text = _account_timer_text(item, store, pids, now_ts)
         lines.append(f"{indent}⏳ Acc: {acc_text}")
     lines.append(f"{indent}⏱ API: {' • '.join(api_parts) if api_parts else 'chưa có'}")
@@ -1077,7 +1072,6 @@ def format_admin_status(
             )
             note = _order_display_note(order, store=store, provider_ids=provider_ids, now=now)
             wait_until = _order_wait_until(order, store, provider_ids, now)
-            # Đã có dòng "Dự kiến chờ" tính cả cooldown/hẹn giờ vào ETA nên không lặp dòng chờ nữa.
             if note and not note.startswith(("⏳ Chờ cooldown", "⏳ Chờ thử lại", "⏳ Chờ hẹn giờ")):
                 lines.append(f"    {note}")
             eta = oe.estimate_queue_wait(
@@ -1179,7 +1173,6 @@ def _normalize_button_text(text: str) -> str:
 
 
 ACTION_ALIASES = {
-    # buff trực tiếp (một lần)
     "buff trực tiếp": "direct",
     "buff truc tiep": "direct",
     "trực tiếp": "direct",
@@ -1188,12 +1181,10 @@ ACTION_ALIASES = {
     "direct": "direct",
     "bufftructiep": "direct",
     "tructiep": "direct",
-    # treo (lặp liên tục tới khi dừng)
     "treo": "continuous",
     "treo liên tục": "continuous",
     "treo lien tuc": "continuous",
     "continuous": "continuous",
-    # lý cà phê
     "lý cà phê": "donate",
     "ly ca phe": "donate",
     "cà phê": "donate",
@@ -1202,14 +1193,12 @@ ACTION_ALIASES = {
     "donate": "donate",
     "lycafe": "donate",
     "qr": "donate",
-    # trạng thái đơn của user
     "trạng thái đơn": "status",
     "trang thai don": "status",
     "trạng thái": "status",
     "trang thai": "status",
     "status": "status",
     "trangthai": "status",
-    # dừng đơn
     "dừng": "stop",
     "dung": "stop",
     "stop": "stop",
@@ -1219,14 +1208,12 @@ ACTION_ALIASES = {
     "huy don": "stop",
     "cancel": "stop",
     "dungdon": "stop",
-    # admin
     "trạng thái admin": "admin_status",
     "trang thai admin": "admin_status",
     "admin": "admin_status",
     "admin status": "admin_status",
     "admin_status": "admin_status",
     "trangthaiadmin": "admin_status",
-    # khác
     "help": "help",
     "start": "help",
     "giúp": "help",
@@ -1285,8 +1272,6 @@ def main_keyboard(is_admin: bool) -> dict:
         ["🎁 giới thiệu", "⛔ dừng"],
     ]
     if is_admin:
-        # Gộp chung 1 hàng: thêm hàng thứ 5 bị Telegram mobile cắt dưới màn hình
-        # (người dùng không thấy nút chặn/xóa/giảm quota dù keyboard đã gửi đủ).
         rows.append(["🛠 trạng thái admin", "🚫 chặn", "🗑 xóa đơn", "📉 giảm quota"])
     return {
         "keyboard": [[{"text": label} for label in row] for row in rows],
@@ -1343,7 +1328,6 @@ class OrderBot:
         except (TypeError, ValueError):
             return False
 
-    # ----- sending -----
 
     def _send_text(self, chat_id: int, text: str, keyboard: bool | None = None) -> None:
         if keyboard is None:
@@ -1361,12 +1345,10 @@ class OrderBot:
             )
             return
         try:
-            # Nội dung caption giữ đúng nguyên văn yêu cầu, không thêm chữ nào khác.
             self.telegram.send_photo(int(chat_id), self.qr_path, caption=DONATE_CAPTION)
         except Exception as exc:
             self._send_text(chat_id, f"⚠️ Không gửi được ảnh QR: {_short(exc, 250)}")
 
-    # ----- update handling -----
 
     def handle_update(self, update: dict) -> None:
         if not isinstance(update, dict):
@@ -1386,12 +1368,9 @@ class OrderBot:
         chat_id = int(chat_id)
         user_id = int(user_id)
         if sender.get("is_bot"):
-            # Không trả lời tin của bot khác để tránh vòng lặp tự rep trong group.
             return
         chat_type = str(chat.get("type") or "private")
         if chat_type != "private":
-            # Trong group chỉ trả lời khi được gọi đúng cách (lệnh /..., @bot, hoặc reply bot);
-            # tin nhắn thường không ping thì im lặng, không tự rep.
             if not self._group_message_for_bot(message, text):
                 return
             self._send_text(
@@ -1448,7 +1427,6 @@ class OrderBot:
         if command:
             target = str(command.group(2) or "").strip().lower()
             if not target:
-                # Lệnh không gắn @bot khác: coi như người dùng cố ý gọi bot.
                 return True
             return bool(username and target == username)
         if username:
@@ -1463,8 +1441,6 @@ class OrderBot:
         return False
 
     def _handle_text(self, chat_id: int, user_id: int, user_name: str, text: str) -> None:
-        # Admin vừa bấm nút 🚫 chặn / 🗑 xóa đơn / 📉 giảm quota: tin nhắn kế
-        # tiếp của chính admin đó là đối số (username / mã đơn / "<id> [số lượt]").
         prompt_action = self._admin_prompt.pop(user_id, None)
         if prompt_action and not text.startswith("/"):
             _norm = _normalize_button_text(text)
@@ -1581,7 +1557,6 @@ class OrderBot:
         else:
             self._send_text(chat_id, HELP_TEXT)
 
-    # ----- quota ngày + quota thưởng cộng dồn + giới thiệu (ref) -----
 
     def _referral_link(self, user_id: int) -> str:
         code = f"ref_{int(user_id)}"
@@ -1713,7 +1688,6 @@ class OrderBot:
                 )
                 return
             if raw_arg:
-                # Xóa đơn theo @username TikTok (mọi đơn khớp, trừ đơn đang chạy).
                 ok, message, _count = self.store.delete_orders_by_username(
                     raw_arg, user_id=user_id, is_admin=self.is_admin(user_id)
                 )
@@ -1894,8 +1868,6 @@ class OrderBot:
         if blocked_now and not items:
             self._send_text(chat_id, f"🚫 {', '.join(blocked_now[:5])} đang bị admin chặn — không tạo đơn được.")
             return
-        # Chống gửi trùng của chính user này: username/link đã có đơn queued/running
-        # của mình thì không tạo thêm đơn mới (đơn khác của người khác không ảnh hưởng).
         allowed_items: list[str] = []
         dup_notes: list[str] = []
         seen_keys: set[str] = set()
@@ -1917,10 +1889,6 @@ class OrderBot:
             )
             return
         items = allowed_items
-        # Quota tính theo từng acc được buff thành công: engine trừ 1 lượt khi
-        # buff xong mỗi acc/vòng (kể cả đơn treo tự sinh), vòng không gửi được
-        # gì thì không mất lượt. Tạo đơn không trừ trước — chỉ chặn khi hôm nay
-        # đã hết lượt. Admin được bỏ qua giới hạn.
         if not self.is_admin(user_id):
             status_before = self.store.quota_status(
                 user_id,
@@ -2020,7 +1988,6 @@ class OrderBot:
             extra = f" (còn {len(own) - 1} đơn nữa)"
         self._send_text(chat_id, f"{icon} {message} (đơn #{int(target['id'])}).{extra}")
 
-    # ----- notifications from engine -----
 
     def _owner_chat_id(self, order: dict) -> int:
         try:
@@ -2080,7 +2047,6 @@ class OrderBot:
         except Exception as exc:
             self._log(f"[bot] Không gửi được thông báo đơn #{order.get('id')}: {exc}")
 
-    # ----- polling loop -----
 
     def run_polling(self, stop_event: threading.Event) -> None:
         offset = 0
@@ -2116,11 +2082,6 @@ class OrderBot:
                     traceback.print_exc()
 
 
-# ================= TERMINAL LIVE DASHBOARD (RICH) =================
-# Dữ liệu và hiển thị tách riêng: các luồng bot chỉ ghi sự kiện/số liệu vào
-# _state/events dưới _data_lock; không luồng nào tự vẽ bảng. Một luồng sampler
-# cập nhật snapshot 2 lần/giây, còn rich.live.Live tự vẽ lại tại chỗ
-# (refresh_per_second=2, screen=True) nên bảng không cuộn, không nháy.
 
 
 class TerminalDashboard:
@@ -2165,7 +2126,6 @@ class TerminalDashboard:
         self._viewport_height = 0
         self._console = None
 
-    # ----- shared data (chỉ ghi số liệu, không vẽ) -----
 
     def log(self, text: str) -> None:
         """Ghi 1 dòng sự kiện vào bộ đệm chung; không in/vẽ trực tiếp."""
@@ -2217,7 +2177,6 @@ class TerminalDashboard:
             events = list(self.events)
         return orders, summary, events
 
-    # ----- render -----
 
     def render(self, include_log: bool = True, refresh: bool = True):
         from rich import box
@@ -2318,7 +2277,6 @@ class TerminalDashboard:
             log_lines = events[-8:]
             if not log_lines:
                 log_lines = ["Chưa có sự kiện."]
-            # Cố định khung log đúng 8 dòng: chiều cao bảng không nhảy theo số log.
             log_lines = (log_lines + [""] * 8)[:8]
             log_text = Text("\n".join(log_lines), style="dim")
             content = Group(
@@ -2402,7 +2360,6 @@ class TerminalDashboard:
         )
         return (tuple(parts), totals)
 
-    # ----- Live lifecycle -----
 
     def _get_console(self):
         if self._console is None:
@@ -2465,7 +2422,6 @@ class TerminalDashboard:
         self._thread = None
 
 
-# ================= ENTRY POINT =================
 
 
 def main() -> int:
@@ -2528,9 +2484,8 @@ def main() -> int:
 
     stop_event = threading.Event()
 
-    def _on_signal(signum, frame):  # noqa: ARG001
+    def _on_signal(signum, frame):
         stop_event.set()
-        # Tín hiệu dừng tới sớm: đánh thức ngay vòng chờ Turnstile/CDP để nhả Chrome kịp thời.
         try:
             oe.tab.STOP.set()
         except Exception:
@@ -2554,8 +2509,6 @@ def main() -> int:
     )
     dashboard.start()
     dashboard.log(f"[bot] Đã đăng nhập @{bot_name}" if bot_name else "[bot] Đã đăng nhập Telegram Bot API.")
-    # Đẩy bàn phím mới cho admin ngay lúc khởi động: Telegram giữ bàn phím cũ
-    # tới khi nhận reply_markup mới, nên không bắt admin phải gõ /start lại.
     for admin_id in config.get("admin_ids") or []:
         try:
             telegram.send_message(
@@ -2571,7 +2524,6 @@ def main() -> int:
         stop_event.set()
     finally:
         stop_event.set()
-        # Đánh thức solver/HTTP đang chờ để pool đóng hết Chrome kịp thời, không bỏ tiến trình mồ côi.
         try:
             oe.tab.STOP.set()
         except Exception:

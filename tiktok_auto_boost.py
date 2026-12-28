@@ -61,7 +61,6 @@ except ImportError:
     raise SystemExit(1)
 
 
-# ================= CONFIG =================
 
 PROVIDERS = {
     "tikfollowers": ("TikFollowers", "https://tikfollowers.com"),
@@ -111,31 +110,12 @@ ALL_CHOICE = "5"
 ACCOUNT_SERVICES = [k for k, v in SERVICES.items() if v[2] == "account"]
 VIDEO_SERVICES = [k for k, v in SERVICES.items() if v[2] == "video"]
 
-# ================= CLOUDFLARE CLEARANCE / IP CONFIG =================
-#
-# Live measurements (2026-12-25, curl_cffi 0.17.1, from a Vietnamese dual-stack network):
-#  - GET https://tikfollowers.com/api/token?scope=tools and the same on tikfames.com:
-#      200 {"token": ..., "scope": "tools", "expires_in": 1800}
-#      header x-human-check: 0x4AAAAAAG_jpXIdDZYT0yVP   (Turnstile sitekey)
-#      set-cookie: request_binding=...; Path=/api; Max-Age=604800
-#  - The request token is bound to the request_binding cookie: a token obtained in
-#    session A is rejected in session B with 401 {"code":"token_invalid"}.
-#  - POST /api/search and /api/process without a valid x-human-check token:
-#      403 {"code":"human_check", ...} + header x-human-check: <sitekey>.
-#  - POST /api/search from curl_cffi defaults (sec-fetch-site: none): 403 {"code":"cross_site"};
-#    adding sec-fetch-site: same-origin reaches the human_check / token checks.
-#  - Invalid request token: 401 {"code":"token_invalid"}; missing: 401 {"code":"token_missing"}.
-#  - Website JS (tikfollowers.com/_astro/exvef63p.js and mfep89sl.js, same bundles on tikfames.com):
-#      turnstile.render(el, {sitekey: <x-human-check value>, action: "api", ...})
-#      token is sent as header X-Human-Check; a response header X-Human-Again means the
-#      same token stays usable for the next call. 403 human_check/token_* trigger a retry
-#      after solving/refreshing the token. Turnstile tokens live 300 s (Cloudflare).
 TURNSTILE_ACTION = "api"
 TURNSTILE_SITEKEY_FALLBACK = {
     "tikfollowers": "0x4AAAAAAG_jpXIdDZYT0yVP",
     "tikfames": "0x4AAAAAAG_jpXIdDZYT0yVP",
 }
-TURNSTILE_TOKEN_TTL = 240.0  # safety margin below Cloudflare's 300 s token lifetime
+TURNSTILE_TOKEN_TTL = 240.0
 
 TOOL_PAGES = {
     "followers": "/free-tiktok-followers",
@@ -144,8 +124,8 @@ TOOL_PAGES = {
     "video_shares": "/free-tiktok-video-shares",
 }
 
-IP_CHECK_TTL = 60.0        # seconds between public IP re-checks
-IP_MONITOR_INTERVAL = 15.0  # how often the background monitor wakes up
+IP_CHECK_TTL = 60.0
+IP_MONITOR_INTERVAL = 15.0
 
 SOLVER_PROVIDERS = {
     "capsolver": {"base": "https://api.capsolver.com", "task_type": "AntiTurnstileTaskProxyLess", "action_path": ("metadata", "action")},
@@ -160,23 +140,9 @@ SOLVER_FATAL_CODES = {
     "ERROR_IP_NOT_ALLOWED",
 }
 
-# Đo live 2026-12-25: Chrome Android thật (com.android.chrome) khi đang foreground mở
-# được Turnstile "managed" (không cần bấm checkbox, ~10-12 giây, token x-human-check
-# dùng được cho session curl_cffi riêng). Solver Chrome CDP nói chuyện qua DevTools
-# Protocol (cổng mặc định 9222, thường đi qua `adb forward`).
 CHROME_CDP_URL = "http://127.0.0.1:9222"
 CHROME_SOLVE_TIMEOUT = 45.0
 CHROME_LAUNCH_URL = "https://tikfollowers.com/free-tiktok-followers"
-# Đo live 2026-12-26: Chrome Android 159.0.8154.112 với `--headless=new` trong
-# /data/local/tmp/chrome-command-line vẫn bỏ qua cờ headless (activity
-# ChromeTabbedActivity lên mResumedActivity, chiếm màn hình chính) => không dùng Android
-# Chrome để chạy ẩn; muốn mở Chrome Android phải có --chrome-headed.
-# Đường ẩn miễn phí đã đo live cùng ngày: Chromium 159.0.8154.112 của Termux/AntiGem
-# chạy HEADED trong Xvfb 1366x900x24 (màn hình ảo hoàn toàn, app người dùng vẫn là
-# mResumedActivity): UA Chrome desktop bình thường (không có HeadlessChrome),
-# navigator.webdriver=false, visibilityState=visible; Turnstile tự giải ~22.8 giây,
-# token x-human-check dài 752 ký tự. Cài trong Termux/AntiGem:
-#   apt-get update && apt-get install -y chromium xorg-server-xvfb   (Termux: pkg install ...)
 CHROMIUM_BIN_CANDIDATES = (
     "chromium-browser", "chromium", "google-chrome", "google-chrome-stable", "chrome",
     "chrome.exe", "msedge.exe", "chromium.exe",
@@ -210,7 +176,6 @@ STOP = threading.Event()
 STATE_LOCK = threading.Lock()
 
 
-# ================= HELPERS =================
 
 def human(seconds: float) -> str:
     total = max(0, int(seconds))
@@ -294,7 +259,6 @@ def format_ips(ips) -> str:
     return " / ".join(unique)
 
 
-# ================= CLOUDFLARE TURNSTILE SOLVER =================
 
 class ClearanceError(RuntimeError):
     """Không lấy được/không dùng được clearance (có thể thử lại)."""
@@ -601,7 +565,7 @@ def _windows_browser_candidates(env: dict | None = None, exists=None) -> list[st
                 found.append(candidate)
     if os.name == "nt":
         try:
-            import winreg  # type: ignore
+            import winreg
         except ImportError:
             winreg = None
         if winreg is not None:
@@ -688,7 +652,7 @@ class ChromeCdpSolver:
         hidden_offscreen: bool = True,
     ):
         try:
-            import websocket  # type: ignore
+            import websocket
         except ImportError as exc:
             raise SolverFatal(
                 "Thiếu thư viện 'websocket-client'. Cài đặt bằng: pip install websocket-client"
@@ -1182,9 +1146,6 @@ class ChromeCdpSolver:
             except Exception:
                 pass
             raise ClearanceError("Chrome không mở được WebSocket cho tab mới")
-        # Tab không active bị Chrome throttle và visibilityState=hidden, Turnstile trong
-        # tab nền không chạy (đo live: treo tới quá timeout). Active tab để trang coi là
-        # visible (Chromium trong Xvfb vẫn ẩn hoàn toàn với màn hình điện thoại).
         try:
             self._browser_call("Target.activateTarget", {"targetId": target_id}, timeout=5.0)
         except ClearanceError as exc:
@@ -1197,9 +1158,6 @@ class ChromeCdpSolver:
             page = _CdpPage(ws_url, self._ws_mod)
         except Exception as exc:
             raise ClearanceError(f"Không kết nối được tab Chrome: {exc}") from exc
-        # Chờ đúng URL đích: ngay sau Target.createTarget, tab mới có thể còn ở
-        # about:blank với readyState=complete; nếu chỉ chờ readyState sẽ evaluate sớm
-        # và dính "Execution context was destroyed" khi trang thật vừa navigate xong.
         deadline = time.time() + 25.0
         last_state = "about:blank"
         while time.time() < deadline:
@@ -1363,8 +1321,6 @@ class ChromeCdpSolver:
                     self.cdp_url = f"http://127.0.0.1:{_free_local_port()}"
                 self._start_engine()
             last_error: ClearanceError | None = None
-            # Thử tối đa 3 tab mới: trang có thể tự reload/đổi context giữa lúc giải
-            # (đo live 2026-12-26: tab tikfollowers dính "Execution context was destroyed").
             for attempt in range(3):
                 if STOP.is_set():
                     raise ClearanceError("Đã dừng khi đang chờ Chrome giải Turnstile")
@@ -1476,8 +1432,6 @@ class ChromeSolverPool:
                     self._idle.put(solver)
 
     def close(self) -> None:
-        # Khóa riêng cho close(): nếu 2 luồng cùng gọi close, luồng sau chờ luồng
-        # trước đóng xong hết Chrome rồi mới trả về (không trả về sớm khi còn tiến trình).
         with self._close_lock:
             with self._lock:
                 if self._closed and not self._solvers:
@@ -1546,12 +1500,11 @@ def resolve_solver_config(args) -> tuple[str | None, str, str | None]:
     return provider, key, base
 
 
-# ================= PUBLIC IP WATCHER =================
 
 def provider_ip_endpoints(base: str) -> tuple[tuple[str, str], ...]:
     base = base.rstrip("/")
     return (
-        (f"{base}/cdn-cgi/trace", "trace:ip"),  # IP exactly as this provider's Cloudflare edge sees it
+        (f"{base}/cdn-cgi/trace", "trace:ip"),
         ("https://api.ipify.org?format=json", "json:ip"),
         ("https://api64.ipify.org?format=json", "json:ip"),
         ("https://www.cloudflare.com/cdn-cgi/trace", "trace:ip"),
@@ -1647,7 +1600,6 @@ class IpWatcher:
                 return self._ip, self._generation
 
 
-# ================= BACKEND CLIENT (CLOUDFLARE BYPASS) =================
 
 class ApiError(RuntimeError):
     def __init__(self, status: int, body: dict | None = None, text: str = ""):
@@ -1710,11 +1662,6 @@ IMPERSONATE_LADDER = [
     "chrome120", "chrome116", "safari17_0", "firefox",
 ]
 
-# Đo live 2026-12-25 trên mạng dual-stack: session curl_cffi mặc định ưu tiên IPv6
-# (2402:800:...), nhưng vài lần fallback sang IPv4 (27.79.121.69). Nếu session của
-# IP watcher và session gọi provider đi khác họ IP, IP watcher sẽ báo "đổi IP" giả
-# và reset clearance liên tục. Ghim IPv4 (CURLOPT_IPRESOLVE=4) cho mọi session:
-# 6/6 session thăm dò sau đó đều thấy 27.79.121.69. Đặt False nếu mạng chỉ có IPv6.
 FORCE_IPV4 = True
 
 
@@ -1775,7 +1722,6 @@ class ProviderClient:
         self.lock = threading.RLock()
         self.requests_made = 0
 
-    # ----- session / binding -----
 
     def _new_session(self):
         sess = _create_cffi_session()
@@ -1841,11 +1787,8 @@ class ProviderClient:
         with self.lock:
             self.requests_made += 1
 
-    # ----- request headers -----
 
     def _fetch_headers(self, page: str = "/") -> dict:
-        # curl_cffi's Chrome profile defaults to sec-fetch-site: none (navigation);
-        # the provider rejects that with 403 cross_site. A same-origin fetch() sends:
         return {
             "accept": "*/*",
             "content-type": "application/json",
@@ -1872,7 +1815,6 @@ class ProviderClient:
             headers["x-human-check"] = human
         return headers
 
-    # ----- request token (expires_in 1800) -----
 
     def _note_token_headers(self, headers) -> None:
         sitekey = str(headers.get("x-human-check") or "").strip()
@@ -1934,7 +1876,6 @@ class ProviderClient:
                 self.token_value = ""
                 self.token_deadline = 0.0
 
-    # ----- Turnstile clearance (x-human-check) -----
 
     def _human_token_locked(self, page: str = "/") -> str | None:
         now = time.time()
@@ -1976,15 +1917,11 @@ class ProviderClient:
             if not human or human != self.human_token:
                 return
             if again or code.startswith("token_"):
-                # X-Human-Again = server cho tái sử dụng token này; token_* = request bị
-                # chặn trước bước human check nên chưa bị tiêu thụ. Token vẫn hết hạn
-                # theo mốc cấp ban đầu (giống JS giữ tối đa 240 s), không gia hạn thêm.
                 pass
             else:
                 self.human_token = ""
                 self.human_until = 0.0
 
-    # ----- API calls -----
 
     def post(
         self,
@@ -2107,14 +2044,6 @@ class ProviderClient:
         return self.post("/api/process", payload, extra_headers=headers)
 
 
-# ================= DIRECT FOLLOWER COUNT =================
-#
-# Đo live 2026-12-26: GET https://www.tiktok.com/@<user> (curl_cffi chrome133a,
-# không cần cookie/Turnstile) trả HTML có <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">;
-# __DEFAULT_SCOPE__["webapp.user-detail"]["userInfo"]["stats"]["followerCount"] là số
-# follow thật. VD @ducdz552 = 1852 qua nhiều session, ~0.5 giây/lần. Username không
-# tồn tại trả statusCode 10221 ("user banned"), không có stats. Trang có thể đổi cấu
-# trúc hoặc chặn theo IP, nên lỗi đọc chỉ cảnh báo và không làm dừng boost.
 
 class FollowerReadError(RuntimeError):
     """Không đọc được follower count trực tiếp từ TikTok."""
@@ -2203,7 +2132,7 @@ class TikTokFollowerReader:
                 if response.status_code != 200:
                     raise FollowerReadError(f"TikTok trả HTTP {response.status_code}")
                 return parse_follower_count(response.text, user)
-            except Exception as exc:  # network / parse / HTTP
+            except Exception as exc:
                 last_error = exc
                 if attempt + 1 < self.tries and not STOP.is_set():
                     time.sleep(0.6 * (attempt + 1))
@@ -2331,7 +2260,7 @@ class FollowerTracker:
             count = int(self.reader.read(user))
             if count < 0:
                 raise FollowerReadError(f"followerCount âm: {count}")
-        except Exception as exc:  # lỗi mạng/parse không được làm chết boost
+        except Exception as exc:
             error = str(exc) or type(exc).__name__
         now = float(self._clock())
         with self._lock:
@@ -2394,7 +2323,6 @@ def follow_task_fields(snapshot: dict) -> dict:
     }
 
 
-# ================= RICH UI =================
 
 def clear_screen() -> None:
     print("\033[2J\033[3J\033[H", end="", flush=True)
@@ -2491,7 +2419,6 @@ class Dashboard:
             self.ip = ip or ""
 
     def _banner_title(self) -> str:
-        # Caller (render) already holds self.lock; do not re-acquire the non-reentrant Lock.
         title = self.service_title
         ip = self.ip
         return f"{title}  •  IP {ip}" if ip else title
@@ -2715,7 +2642,6 @@ def countdown_sleep(seconds: float, dashboard: Dashboard) -> None:
             time.sleep(1)
 
 
-# ================= STATE & TASKS =================
 
 def load_lines(path: str | None = None, inline: str | None = None) -> list[str]:
     values: list[str] = []
@@ -3055,7 +2981,6 @@ def run(
             save_state(dashboard.snapshot_tasks())
 
 
-# ================= CLI PROMPTS =================
 
 def resolve_providers(choice: str) -> list[str]:
     if choice == "all":
@@ -3112,8 +3037,6 @@ def collect_interactive_all_groups(
 
 
 def main() -> None:
-    # Bị kill bằng SIGTERM/SIGHUP (timeout, Termux đóng shell...) vẫn đi qua finally
-    # để tắt Chromium/Xvfb ẩn và dọn profile tạm, không để tiến trình mồ côi.
     def _on_terminate(signum, frame):
         STOP.set()
         raise KeyboardInterrupt

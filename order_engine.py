@@ -257,8 +257,6 @@ class OrderStore:
             order.setdefault("parent_order_id", 0)
             order.setdefault("chain_id", oid)
             if "chain_round" not in order:
-                # Đơn cũ chưa có chain_round: nếu đã chạy vòng nào thì vòng kế tiếp
-                # phải nối tiếp số vòng thay vì quay lại vòng 1.
                 legacy_round = 1
                 if order.get("mode") == "continuous":
                     max_round = 0
@@ -761,7 +759,6 @@ class OrderStore:
                         continue
             return found
 
-    # ----- quota ngày + quota thưởng cộng dồn + giới thiệu (ref) -----
 
     def _quota_entry_locked(self, date_key: str, user_id: int, create: bool = False) -> dict:
         per_day = self._data.setdefault("quota", {}) if create else (self._data.get("quota") or {})
@@ -909,7 +906,7 @@ class OrderStore:
         bonus_mode: str,
     ) -> dict:
         uid = int(user_id)
-        _ = bonus_mode  # ref luôn là quota thưởng cộng dồn, không reset theo ngày
+        _ = bonus_mode
         self._sync_referral_bonus_locked(uid, bonus_orders)
         date_key = quota_date_key(now)
         entry = self._quota_entry_locked(date_key, uid, create=False)
@@ -1083,7 +1080,7 @@ class OrderStore:
         giới thiệu chính mình; inviter phải đã từng dùng bot. Bonus ref luôn cộng
         vào quỹ quota thưởng vĩnh viễn (không reset theo ngày) cho cả hai bên.
         """
-        _ = bonus_mode  # giữ tham số để tương thích config cũ
+        _ = bonus_mode
         try:
             new_uid = int(new_user_id)
             inviter_uid = int(inviter_id)
@@ -1123,7 +1120,6 @@ class OrderStore:
                 "bonus_orders": bonus_amount,
             }
 
-    # ----- blocklist (admin chặn username) -----
 
     def find_active_order(self, user_id: int, dedupe_key: str) -> dict | None:
         """Tìm đơn queued/running của ĐÚNG user này chứa mục trùng khóa (chống gửi trùng)."""
@@ -1472,7 +1468,7 @@ def estimate_queue_wait(
             if not free_slots:
                 break
             pick = None
-            for job in pending:  # pending đã sắp theo (release, id)
+            for job in pending:
                 if job["release"] > clock + eps:
                     break
                 if all(target_free.get(key, 0.0) <= clock + eps for key in job["keys"]):
@@ -1681,7 +1677,6 @@ class OrderEngine:
         self._watchers: dict = {}
         self.init_error = ""
 
-    # ----- lifecycle -----
 
     def start(self) -> None:
         with self._sched_lock:
@@ -1766,7 +1761,6 @@ class OrderEngine:
                 with self._order_lock(int(order["id"])):
                     self._finish_order(order, "stopped", "Đã dừng theo yêu cầu")
             except EngineShutdown:
-                # Hand the order back to the queue; cooldowns and completed items stay saved.
                 saved = self.store.get(order["id"]) or order
                 now = _now()
                 self._interrupt_running_rounds(saved, now)
@@ -1781,7 +1775,7 @@ class OrderEngine:
             except EngineError as exc:
                 with self._order_lock(int(order["id"])):
                     self._finish_order(order, "error", f"Lỗi: {exc}", error=str(exc))
-            except Exception as exc:  # keep the bot alive for later orders
+            except Exception as exc:
                 traceback.print_exc()
                 with self._order_lock(int(order["id"])):
                     self._finish_order(order, "error", f"Lỗi không mong đợi: {exc}", error=str(exc))
@@ -1812,7 +1806,6 @@ class OrderEngine:
             except Exception:
                 traceback.print_exc()
 
-    # ----- per-account notifications + accounts ledger -----
 
     def _update_ledger(self) -> None:
         try:
@@ -1867,7 +1860,6 @@ class OrderEngine:
         except Exception:
             traceback.print_exc()
 
-    # ----- clients / solver -----
 
     def _default_solver_factory(self):
         cfg = self.config
@@ -1998,7 +1990,6 @@ class OrderEngine:
             except Exception:
                 pass
 
-    # ----- waiting helpers -----
 
     def _check_stop(self, order_id: int) -> None:
         if self._shutdown.is_set():
@@ -2028,7 +2019,6 @@ class OrderEngine:
     def _expire_abandoned_cooldowns(self) -> None:
         """No-op hook kept so stale cooldowns can be inspected by tests later."""
 
-    # ----- order processing -----
 
     def _order_ready_at(self, order: dict) -> float:
         """Mốc sớm nhất trong các mục/API còn bật để đơn chạy được (0 = chạy ngay)."""
@@ -2251,7 +2241,6 @@ class OrderEngine:
     def _cooldown_key(self, pid: str, service: str, target: str) -> str:
         return f"{pid}:{service}:{target}"
 
-    # ----- quota theo từng acc được buff (kể cả vòng treo tự sinh) -----
 
     def _quota_now(self) -> float:
         clock = self._quota_clock
@@ -2292,8 +2281,6 @@ class OrderEngine:
 
     def _mark_round_quota(self, order: dict, item: dict, round_no: int, charged: bool, exempt: bool = False) -> None:
         try:
-            # Đánh dấu ngay trên object của caller trước: caller sẽ replace(order)
-            # lại sau khi vòng chạy xong, nên object sống phải mang cờ đúng.
             for rnd in (item.get("rounds") or []) if isinstance(item, dict) else []:
                 try:
                     if int(rnd.get("round") or 0) == int(round_no):
@@ -2378,7 +2365,6 @@ class OrderEngine:
             try:
                 order = self.store.get(oid)
                 if order is None or order.get("status") == "running":
-                    # A running order handles its own rounds before sending again.
                     continue
                 for item_idx, item in enumerate(order.get("items") or []):
                     if not isinstance(item, dict):
@@ -2524,8 +2510,6 @@ class OrderEngine:
             item["last_error"] = "Tất cả provider đã lỗi ở mục này"
             return {"success_any": False, "all_disabled": True, "stopped": False}
 
-        # Read follower BEFORE sending. If a previous round is still waiting for
-        # its final re-read, this fresh reading is also its final value.
         before = None
         before_error = ""
         finalized_prev: list[int] = []
@@ -2585,8 +2569,6 @@ class OrderEngine:
             st = provider_map[pid]
             already_ready = max(float(st.get("ready_at") or 0.0), self.store.get_cooldown(key))
             if already_ready > _now():
-                # Provider này đang cooldown: bỏ qua provider này trong vòng này,
-                # KHÔNG giữ luồng chờ — đơn sẽ xếp lại hàng đợi hoặc chạy provider khác.
                 waiting_any = True
                 st["ready_at"] = already_ready
                 if not st.get("error"):
@@ -2637,8 +2619,6 @@ class OrderEngine:
                     break
                 except tab.ApiError as exc:
                     if exc.cooldown:
-                        # API báo cooldown ngay: ghi mốc chờ rồi chuyển đơn khác,
-                        # không giữ luồng chờ trong vòng này.
                         wake = exc.wake_at() or (_now() + self.default_cooldown)
                         self.store.set_cooldown(key, wake)
                         st["ready_at"] = wake
@@ -2694,7 +2674,6 @@ class OrderEngine:
 
         if service == "1" and success_any and not stopped:
             try:
-                # "Khi API báo xong" -> đọc ngay follower sau.
                 after_now = int(self.reader.read(target))
                 if after_now < 0:
                     raise tab.FollowerReadError(f"followerCount âm: {after_now}")
@@ -2726,8 +2705,6 @@ class OrderEngine:
             item["active"] = False
             item["status"] = "error"
         elif waiting_any and not success_any:
-            # Chưa gửi được provider nào vì cooldown: giữ mục ở pending/active
-            # để đơn xếp lại hàng đợi và chạy tiếp khi hết chờ.
             item["status"] = "active" if order.get("mode") == "continuous" else "pending"
         elif order.get("mode") == "direct":
             item["status"] = "done" if success_any else "error"
@@ -2779,7 +2756,6 @@ class OrderEngine:
             if result.get("stopped") or self.store.is_stop_requested(order_id):
                 raise OrderStopped()
             if result.get("waiting_any") and not result.get("success_any"):
-                # Chưa gửi được vì cooldown: xếp đơn lại hàng đợi, chạy đơn khác trước.
                 fresh = self.store.get(order_id) or order
                 ready_at = self._order_ready_at(fresh)
                 now = _now()
@@ -2843,8 +2819,6 @@ class OrderEngine:
                 continue
             result = self._run_item_round(order, item, round_no, clients)
             if result.get("quota_exhausted"):
-                # Hết quota: ngắt hẳn chuỗi treo của user này (không sinh đơn
-                # kế tiếp, không chờ qua đêm chạy tiếp kiểu từ thiện).
                 fresh = self.store.get(order_id) or order
                 self._finish_order(
                     fresh, "stopped", "⛔ Hết quota hôm nay — đã ngắt treo"
@@ -2883,8 +2857,6 @@ class OrderEngine:
             ready_at = next_ready
             note = f"⏳ Chờ cooldown cho vòng treo {round_no + 1}"
         elif success_any_round and provider_ready_now:
-            # Provider còn lại đã hết cooldown trong lúc vòng này chạy: cho vòng kế tiếp
-            # chạy ngay thay vì ngủ chờ đủ default_cooldown.
             ready_at = now
             note = f"Tiếp tục provider còn lại cho vòng treo {round_no + 1}"
         else:
